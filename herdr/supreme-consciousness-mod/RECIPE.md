@@ -46,6 +46,33 @@ theme and other panels stay as they are.
   panel from what each window actually shows.
 - Clicks focus panes. Nothing else mutates.
 
+## Built from
+
+- One mod: `mods/supreme-consciousness/main.js` (default export
+  `CoordinationPanel extends View`); `mod.json` is
+  `{"place": "none", "title": "Supreme Consciousness"}` — no `props` roles,
+  the layout block selects it by name (`{"mod": "supreme-consciousness"}`).
+- Rendering: `gpui-kit` (`View`, `div`) and `gpui-base` (`v_flex`, `h_flex`,
+  `InputState`/`Input` for the rename field). Colors are `herdr` `theme`
+  tokens only (`idle`/`working`/`blocked`/`done` state colors via
+  `STATE_COLOR`, plus `foreground`/`dim`/`muted`) — no hardcoded hex, so the
+  panel follows the user's theme.
+- From the `herdr` module: `theme`, `exec`, `readTextFile`, `run`, `home`,
+  `setBadge` (window badge `⇄ N` while work is owed, suppressed while
+  `checking()`), and `checking`. The only other IO is `fs/promises`
+  `readdir` (metadata discovery) and `node:path` `join`.
+- Herdr commands go through the inventory shim: `exec("herdr", args)`,
+  falling back to `exec("node", [~/.local/bin/herdr, ...args])`. Subcommands
+  used: `agent list`, `peers`, `review 24`, `mailbox <sessionId>`,
+  `request <id>`; row clicks call `run("agent.focus", {terminal})`.
+- Programs run (the only mutations, all under `node` against the plugin's
+  scripts, located via the published `pluginRoot`): `set-nickname.mjs`
+  (rename), `hello-test.mjs` (▶), `hello-cancel.mjs` (✕).
+- Reads, never writes: per-pane metadata tokens in
+  `~/.local/state/supreme-consciousness/metadata/*.json` (`readdir` +
+  `readTextFile`). No network calls from the mod itself — transport (SSH,
+  HTTP) lives in the plugin, not here.
+
 ## Requirements — the panel is the presentation layer of a plugin
 
 This mod renders data produced by the **supreme-consciousness plugin** (an OpenCode
@@ -92,15 +119,15 @@ On the machine whose agents should join the mesh:
 2. Register the plugin in `~/.config/opencode/opencode.jsonc`:
    `"plugins": [ { "package": "<the absolute path above>" } ]`
    The plugin hot-loads — restart the OpenCode service only if the tools do not appear.
-4. Install the inventory shim:
+3. Install the inventory shim:
    `cp bridge/herdr-shim.mjs "$HOME/.local/bin/herdr" && chmod +x "$HOME/.local/bin/herdr"`
-5. **For `open_agent` provisioning** (optional), export `HERDR_ENV=1` plus
+4. **For `open_agent` provisioning** (optional), export `HERDR_ENV=1` plus
    `HERDR_SOCKET_PATH="$HOME/.local/state/herdr-core/default/default.sock"` and
    compute `HERDR_PANE_ID` from `HC_TERMINAL_ID` at shell start (the plugin
    README has the snippet), then open a new tab. The TUI sidebar and the
    coordination worker need none of these — the sidebar renders everywhere,
    degrading gracefully outside Herdr.
-6. Verify (each should pass):
+5. Verify (each should pass):
    ```sh
    herdr agent list | python3 -c "import json,sys; print('agents:', len(json.load(sys.stdin)['result']['agents']))"
    herdr review 1
