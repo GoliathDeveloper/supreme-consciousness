@@ -12,7 +12,7 @@
 // It never changes coordination state; the plugin's Store remains the source of
 // truth and the GUI stays a presentation and interaction layer.
 import { execFile } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -151,8 +151,15 @@ function saveBindings(bindings) {
   } catch {}
 }
 
-const isAgentPane = (term) =>
-  term.detail?.foreground?.name === 'opencode' || term.detail?.status?.app === 'opencode';
+// The TUI may present as the bare `opencode` binary, as an `opencode-pty`
+// client, or only via its OSC 7501 status — accept any of the three signals.
+const isAgentPane = (term) => {
+  const fg = term.detail?.foreground;
+  const base = String(fg?.argv?.[0] ?? '').split(/[\\/]/).pop();
+  return fg?.name === 'opencode' || fg?.name === 'opencode-pty'
+    || base === 'opencode' || base === 'opencode-pty' || base === 'opencode.exe' || base === 'opencode-pty.exe'
+    || term.detail?.status?.app === 'opencode';
+};
 
 // Resolve which session a pane's TUI is displaying. Precedence: the TUI's
 // transient 7501 title (authoritative while a turn runs) > the pane's own
@@ -261,11 +268,48 @@ async function agentList() {
       agent_session: { agent: 'opencode', kind: 'id', value: picked.id },
     });
   }
+  // API-only agents (self-reported fallback): sessions viewed recently that
+  // no pane is bound to — TUIs in VS Code terminals, standalone windows or
+  // the pty daemon never appear as Herdr panes, so without this the panel
+  // and the delivery worker are blind to them even though the OpenCode
+  // service can still serve them by session id.
+  const API_ONLY_RECENT_MS = 2 * 3600_000;
+  const boundSessions = new Set(sessionPanes.keys());
+  for (const session of sessions) {
+    if (!session.directory || boundSessions.has(session.id)) continue;
+    if (!session.viewed || Date.now() - session.viewed > API_ONLY_RECENT_MS) continue;
+    const folderName = String(session.directory).replace(/[\\/]/g, "").split(/[\\/]/).pop();
+    agents.push({
+      pane_id: `api-${session.id}`,
+      terminal_id: `api-${session.id}`,
+      workspace_id: 'api',
+      cwd: session.directory,
+      agent: 'opencode',
+      agent_status: active[session.id]?.type === 'running' ? 'working' : 'idle',
+      tui_status: null,
+      name: session.title ?? folderName ?? session.id,
+      ...(nicknames.get(session.id) ? { nickname: nicknames.get(session.id) } : {}),
+      api_only: true,
+      agent_session: { agent: 'opencode', kind: 'id', value: session.id },
+    });
+  }
   // Prune bindings for panes that no longer exist, persist only on change.
   for (const paneId of Object.keys(bindings)) {
     if (!agents_.some(term => term.paneId === paneId)) { delete bindings[paneId]; dirty = true; }
   }
   if (dirty) saveBindings(bindings);
+  // Prune metadata tokens for panes/sessions no longer in inventory, so a
+  // closed TUI's counters don't linger forever (peers.json is exempt).
+  try {
+    const live = new Set(agents.map(a => a.pane_id));
+    // Never prune on an empty inventory: a transient core/API failure would
+    // otherwise delete every live pane's token file.
+    if (!live.size) throw new Error('empty inventory');
+    for (const name of readdirSync(METADATA_DIR)) {
+      if (!name.endsWith('.json') || name === 'peers.json') continue;
+      if (!live.has(name.slice(0, -5))) unlinkSync(join(METADATA_DIR, name));
+    }
+  } catch {}
   return { result: { agents } };
 }
 

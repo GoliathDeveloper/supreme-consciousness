@@ -437,11 +437,13 @@ export default class CoordinationPanel extends View {
       ? div().text_color(t.blocked).child(`⚠ ${agent.ambiguous} recent sessions share this pane's directory — the binding is a guess until its next turn re-binds it (or remove the orphaned session)`)
       : null;
     return v_flex().id(`agent-${pane}`).gap(4).p(8).rounded(6).bg(t.canvas)
-      .on_click(() => run("agent.focus", { terminal: agent.terminal_id }))
+      // API-only agents have no Herdr terminal to focus.
+      .when(Boolean(agent.terminal_id) && !String(agent.terminal_id).startsWith("api-"),
+        (el) => el.on_click(() => run("agent.focus", { terminal: agent.terminal_id })))
       .child(h_flex().gap(6).items_center()
         .child(div().size(7).rounded(4).flex_none().bg(active ? t.working : t.idle))
         .child(div().flex_1().text_color(t.foreground).child(short(agent.nickname || agent.name || agent.cwd || pane)))
-        .child(div().id(`rename-open-${pane?.slice(0, 8)}`).px(5).rounded(4).text_color(t.muted)
+        .child(div().id(`rename-open-${pane?.slice(0, 24)}`).px(5).rounded(4).text_color(t.muted)
           .on_click((_e, cx) => { cx.stop_propagation(); this.startRename(agent, cx); })
           .child("✎"))
         .child(div().text_color(active ? t.working : t.dim).child(statusText)))
@@ -450,9 +452,9 @@ export default class CoordinationPanel extends View {
       .when(Boolean(workLine), el => el.child(workLine))
       .when(Boolean(this.rename && this.rename.sessionId === sessionId), (el) => el.child(this.renameEditor(agent)))
       .child(h_flex().gap(12)
-        .child(div().id(`chip-in-${pane?.slice(0, 8)}`).child(this.tokenRow("in", this.token(pane, "herdr_inbox")))
+        .child(div().id(`chip-in-${pane?.slice(0, 24)}`).child(this.tokenRow("in", this.token(pane, "herdr_inbox")))
           .when(Boolean(sessionId), (el) => el.on_click((_e, cx) => { cx.stop_propagation(); this.openMailbox(agent, "inbox", cx); })))
-        .child(div().id(`chip-out-${pane?.slice(0, 8)}`).child(this.tokenRow("out", this.token(pane, "herdr_outbox")))
+        .child(div().id(`chip-out-${pane?.slice(0, 24)}`).child(this.tokenRow("out", this.token(pane, "herdr_outbox")))
           .when(Boolean(sessionId), (el) => el.on_click((_e, cx) => { cx.stop_propagation(); this.openMailbox(agent, "outbox", cx); })))
         .child(this.tokenRow("wait", this.token(pane, "herdr_wait"))))
       .when(Boolean(this.mailbox && this.mailbox.sessionId === sessionId), (el) => el.child(this.mailboxSection()));

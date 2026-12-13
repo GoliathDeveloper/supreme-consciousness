@@ -64,7 +64,12 @@ theme and other panels stay as they are.
 - Herdr commands go through the inventory shim: `exec("herdr", args)`,
   falling back to `exec("node", [~/.local/bin/herdr, ...args])`. Subcommands
   used: `agent list`, `peers`, `review 24`, `mailbox <sessionId>`,
-  `request <id>`; row clicks call `run("agent.focus", {terminal})`.
+  `request <id>`; row clicks call `run("agent.focus", {terminal})`. The shim
+  also reports recently-viewed (2h) OpenCode sessions that no pane is bound
+  to — VS Code terminals, standalone TUIs, pty-daemon sessions — as API-only
+  agents (`api-<sessionId>`, no terminal to focus), so the panel and the
+  delivery worker can see and serve them; closed TUIs' stale metadata tokens
+  are pruned from the inventory.
 - Programs run (the only mutations, all under `node` against the plugin's
   scripts, located via the published `pluginRoot`): `set-nickname.mjs`
   (rename), `hello-test.mjs` (▶), `hello-cancel.mjs` (✕).
