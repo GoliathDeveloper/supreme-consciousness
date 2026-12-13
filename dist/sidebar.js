@@ -58,7 +58,7 @@ export function createSidebarPublisher(run = promisify(execFile)) {
                 "--applies-to-source", "herdr:opencode", "--ttl-ms", "30000",
                 "--plugin-root", pluginRoot,
                 ...Object.entries(tokens).flatMap(([name, value]) => ["--token", `${name}=${value}`]),
-            ], { timeout: 2_000 });
+            ], { timeout: 2_000, windowsHide: true });
             published.set(paneId, { sessionId, tokens: serialised, at: Date.now() });
             return true;
         }

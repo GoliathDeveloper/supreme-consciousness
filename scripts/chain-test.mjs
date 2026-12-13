@@ -17,9 +17,14 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { Store } from '../dist/store.js';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 const run = promisify(execFile);
-const shim = process.env.HERDR_SHIM || `${process.env.HOME}/.local/bin/herdr`;
+// (issue 14) resolve HOME and run the extensionless shim under node.
+const HOME = process.env.HOME || homedir();
+const shimPath = () => process.env.HERDR_SHIM ?? join(HOME, '.local', 'bin', 'herdr');
+const runShim = (...args) => run('node', [shimPath(), ...args], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
 
 const argv = process.argv.slice(2);
 const flags = { hops: null, from: 'Herdr-A2A', dry: false };
@@ -36,7 +41,7 @@ if (![4, 6].includes(flags.hops)) {
   process.exit(1);
 }
 
-const { stdout } = await run(shim, ['agent', 'list'], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
+const { stdout } = await runShim('agent', 'list');
 const agents = JSON.parse(stdout)?.result?.agents ?? [];
 const resolve = (needle) => {
   const lower = needle.toLowerCase();

@@ -31,7 +31,7 @@ export const requestPrompt = (r: Request) => `[supreme-consciousness request ${r
     "Do not commit, discard, merge or clean up resources unless separately authorised.");
 
 export async function inventory(store: Store, env: NodeJS.ProcessEnv = process.env,
-  runner: (file: string, args: string[], options: { timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv }) => Promise<{ stdout: string; stderr: string }> = run): Promise<Agent[]> {
+  runner: (file: string, args: string[], options: { timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv; windowsHide?: boolean }) => Promise<{ stdout: string; stderr: string }> = run): Promise<Agent[]> {
   // The TUI generation set HERDR_ENV/HERDR_SOCKET_PATH in every pane. The
   // desktop generation's shared server daemons inherit neither — and processes
   // that do inherit them (service vs mod-exec'd scripts) must never disagree:
@@ -41,14 +41,18 @@ export async function inventory(store: Store, env: NodeJS.ProcessEnv = process.e
   // stable symbolic value for every process in this generation.
   if (env.HERDR_ENV !== undefined && env.HERDR_ENV !== "1") return [];
   const socket = "herdr-core:local";
-  const response = await runner(shimPath(), ["agent", "list"], { timeout: 5000, maxBuffer: 4 * 1024 * 1024, env }).catch(() => null);
+  const response = await runner(shimPath(), ["agent", "list"], { timeout: 5000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env }).catch(() => null);
   if (!response) return [];
   const panes = JSON.parse(response.stdout).result?.agents;
   if (!Array.isArray(panes)) throw new Error("Invalid Herdr inventory");
   const agents: Agent[] = [];
   const conflicts = new Set<string>();
+  // Accept both OpenCode (`ses_`) and Pi (UUID) agent panes so discovery, tools
+  // and scripts see both kinds (issue 15). Each kind's own worker then serves
+  // only its own — the OpenCode worker skips non-`ses_` in scan().
   for (const pane of panes) {
-    if (pane.agent !== "opencode" || pane.agent_session?.agent !== "opencode" || pane.agent_session.kind !== "id") continue;
+    const kind = pane.agent;
+    if (!kind || !["opencode", "pi"].includes(kind) || pane.agent_session?.agent !== kind || pane.agent_session.kind !== "id") continue;
     if (![pane.pane_id, pane.terminal_id, pane.workspace_id, pane.cwd, pane.agent_session.value].every((s) => typeof s === "string" && s)) continue;
     try { agents.push(store.observeAgent({ sessionId: pane.agent_session.value, socket,
       paneId: pane.pane_id, terminalId: pane.terminal_id, workspaceId: pane.workspace_id, directory: pane.cwd,
@@ -198,7 +202,10 @@ export class DeliveryWorker {
     // pinning in serve(), and a store lease so that with several OpenCode
     // servers on one machine exactly one live worker acts on each agent
     // (claiming here also renews the lease every tick).
-    const local = agents.filter(a => a.socket === socket);
+    // OpenCode's worker serves its own agents only. Pi agents (UUID session ids)
+    // are owned by the Pi worker; claiming one here would steal its lease and
+    // stall Pi's queue (issue 15, second half). OpenCode sessions are `ses_…`.
+    const local = agents.filter(a => a.socket === socket && String(a.sessionId).startsWith("ses_"));
     for (const agent of local) {
       if (this.stopped) return;
       if (agents.filter(a => a.socket === socket && (a.sessionId === agent.sessionId || a.terminalId === agent.terminalId)).length !== 1) continue;

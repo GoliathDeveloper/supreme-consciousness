@@ -14,9 +14,14 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { Store } from '../dist/store.js';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 const run = promisify(execFile);
-const shim = process.env.HERDR_SHIM || `${process.env.HOME}/.local/bin/herdr`;
+// (issue 14) resolve HOME and run the extensionless shim under node.
+const HOME = process.env.HOME || homedir();
+const shimPath = () => process.env.HERDR_SHIM ?? join(HOME, '.local', 'bin', 'herdr');
+const runShim = (...args) => run('node', [shimPath(), ...args], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
 
 const argv = process.argv.slice(2);
 const flags = { to: null, from: null, kind: 'task', policy: 'advisory', key: null };
@@ -45,7 +50,7 @@ const text = positional.join(' ');
 if (!['task', 'instruction'].includes(flags.kind)) { console.error('--kind must be task or instruction'); process.exit(1); }
 if (!['advisory', 'code_change'].includes(flags.policy)) { console.error('--policy must be advisory or code_change'); process.exit(1); }
 
-const { stdout } = await run(shim, ['agent', 'list'], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
+const { stdout } = await runShim('agent', 'list');
 const agents = JSON.parse(stdout)?.result?.agents ?? [];
 const resolve = (needle) => {
   const bySession = agents.find(a => a.agent_session?.value === needle);

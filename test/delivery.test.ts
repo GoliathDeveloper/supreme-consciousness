@@ -43,7 +43,7 @@ function fixture() {
   directories.push(directory)
   const path = join(directory, 'coordination.sqlite')
   const store = open(path)
-  const agent = store.observeAgent({ sessionId: 'recipient', socket: 'herdr-core:local', paneId: 'pane',
+  const agent = store.observeAgent({ sessionId: 'ses_recipient', socket: 'herdr-core:local', paneId: 'pane',
     terminalId: 'terminal', workspaceId: 'workspace', directory: '/project', label: 'Not a persona',
     state: 'idle', lastSeen: Date.now() })
   const runtime: Record<string, unknown> = { id: agent.sessionId, directory: agent.directory,
@@ -53,7 +53,7 @@ function fixture() {
   const ok = (data: unknown) => ({ data, response: new Response(null, { status: 200 }) })
   const session = {
     get: mock(async () => ok(runtime)),
-    status: mock(async () => ok({ recipient: { type: 'idle' } })),
+    status: mock(async () => ok({ [agent.sessionId]: { type: 'idle' } })),
     messages: mock(async () => ok(messages)),
     message: mock(async ({ path }: { path: { id: string; messageID: string } }) => receipts.has(path.messageID)
       ? ok(receipts.get(path.messageID)) : { error: { name: 'NotFoundError' }, response: new Response(null, { status: 404 }) }),
@@ -97,7 +97,7 @@ test('inventory preserves two unaffected agents around a changed stored binding'
   expect(f.store.agent(first.id).state).toBe('working')
   expect(f.store.agent(last.id).state).toBe('done')
   expect(runner).toHaveBeenCalledTimes(1)
-  expect(runner).toHaveBeenCalledWith(shimPath(), ['agent', 'list'], { timeout: 5000, maxBuffer: 4 * 1024 * 1024, env })
+  expect(runner).toHaveBeenCalledWith(shimPath(), ['agent', 'list'], { timeout: 5000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env })
 })
 
 test.each([false, true])('inventory excludes both conflicting same-session candidates, changed first: %j', async changedFirst => {
@@ -150,8 +150,8 @@ test('a live lease excludes a second worker until the first disposes', async () 
   // Close out the first task (accept + result) so its queue slot frees; what
   // now blocks a second worker is the lease, not the FIFO queue.
   const submitted = f.store.request(first.id)
-  f.store.accept(first.id, submitted.generation, submitted.deliveryId, 'recipient')
-  f.store.finish(first.id, submitted.generation, 'recipient', { outcome: 'completed', summary: 'Checked', checks: [], risks: [] })
+  f.store.accept(first.id, submitted.generation, submitted.deliveryId, 'ses_recipient')
+  f.store.finish(first.id, submitted.generation, 'ses_recipient', { outcome: 'completed', summary: 'Checked', checks: [], risks: [] })
   const second = f.enqueue()
   const workerB = f.worker(open(f.path))
   await workerB.tick()
@@ -168,19 +168,19 @@ test('serves agents in other projects: dispatch and receipts use the agent direc
   const f = fixture()
   // spec-review scenario: the pane lives in another project; the store pins it
   // like any agent and the worker must dispatch into ITS directory.
-  const remote = f.store.observeAgent({ ...f.agent, sessionId: 'other', paneId: 'pane-other',
+  const remote = f.store.observeAgent({ ...f.agent, sessionId: 'ses_other', paneId: 'pane-other',
     terminalId: 'terminal-other', directory: '/other-project' })
-  f.runtime.id = 'other'
+  f.runtime.id = 'ses_other'
   f.runtime.directory = '/other-project'
-  f.session.status.mockImplementation(async () => f.ok({ recipient: { type: 'idle' }, other: { type: 'idle' } }))
+  f.session.status.mockImplementation(async () => f.ok({ [remote.sessionId]: { type: 'idle' } }))
   f.discover.mockImplementation(async () => [remote])
   const request = f.store.enqueue({ originSessionId: 'origin', originDirectory: '/origin', recipientId: remote.id,
     kind: 'task', text: 'Cross-project task', idempotencyKey: crypto.randomUUID() })
   await f.worker().tick()
   expect(f.session.promptAsync).toHaveBeenCalledTimes(1)
   const input = f.session.promptAsync.mock.calls[0][0]
-  expect(input).toMatchObject({ path: { id: 'other' }, query: { directory: '/other-project' } })
-  expect(f.session.message.mock.calls[0][0]).toMatchObject({ path: { id: 'other', messageID: input.body.messageID },
+  expect(input).toMatchObject({ path: { id: 'ses_other' }, query: { directory: '/other-project' } })
+  expect(f.session.message.mock.calls[0][0]).toMatchObject({ path: { id: 'ses_other', messageID: input.body.messageID },
     query: { directory: '/other-project' } })
   expect(f.store.request(request.id).state).toBe('submitted')
 })
@@ -191,7 +191,7 @@ test('current runtime settings override history and preserve model variant', asy
   f.messages.push({ info: { role: 'user', agent: 'old', model: { providerID: 'old', modelID: 'old' } }, parts: [] })
   await f.worker().tick()
   const input = f.session.promptAsync.mock.calls[0][0]
-  expect(input).toMatchObject({ path: { id: 'recipient' }, query: { directory: '/project' },
+  expect(input).toMatchObject({ path: { id: 'ses_recipient' }, query: { directory: '/project' },
     body: { agent: 'reviewer', model: { providerID: 'provider', modelID: 'current-model' }, variant: 'high',
       parts: [{ type: 'text', text: requestPrompt(request) }] } })
   expect(input.body).not.toHaveProperty('noReply')
@@ -273,7 +273,7 @@ test.each(['working', 'blocked', 'unknown'])('Herdr %s state refuses prompts and
 
 test.each(['busy', 'retry'])('SDK %s state refuses prompts and notices', async type => {
   const f = fixture()
-  f.session.status.mockImplementation(async () => f.ok({ recipient: { type } }))
+  f.session.status.mockImplementation(async () => f.ok({ [f.agent.sessionId]: { type } }))
   f.enqueue()
   f.notice()
   await f.worker().tick()
@@ -283,7 +283,7 @@ test.each(['busy', 'retry'])('SDK %s state refuses prompts and notices', async t
 test('status is reread after settings immediately before dispatch', async () => {
   const f = fixture()
   f.session.status.mockImplementationOnce(async () => f.ok({}))
-    .mockImplementation(async () => f.ok({ recipient: { type: 'busy' } }))
+    .mockImplementation(async () => f.ok({ [f.agent.sessionId]: { type: 'busy' } }))
   const request = f.enqueue()
   await f.worker().tick()
   expect(f.session.status).toHaveBeenCalledTimes(2)
@@ -396,7 +396,7 @@ test('prompt timeout is never resent, including after restart, and exact receipt
   const restarted = f.worker(open(f.path))
   await restarted.tick()
   expect(f.session.promptAsync).toHaveBeenCalledTimes(1)
-  f.receipts.set(attempted.messageId!, { info: { role: 'user', id: attempted.messageId, sessionID: 'recipient' },
+  f.receipts.set(attempted.messageId!, { info: { role: 'user', id: attempted.messageId, sessionID: 'ses_recipient' },
     parts: [{ type: 'text', text: requestPrompt(request) }] })
   await restarted.tick()
   expect(f.store.request(request.id).state).toBe('submitted')
@@ -419,16 +419,16 @@ test('successful prompt with unavailable readback remains unknown until receipt 
 test('receipt requires exact message, session, user role and text; transport failure is not absence', async () => {
   const f = fixture()
   const worker = f.worker()
-  expect(await worker.receipt('recipient', 'msg', 'expected')).toBe(false)
-  const info = { id: 'msg', sessionID: 'recipient', role: 'user' }
+  expect(await worker.receipt('ses_recipient', 'msg', 'expected')).toBe(false)
+  const info = { id: 'msg', sessionID: 'ses_recipient', role: 'user' }
   for (const changed of [{ id: 'other' }, { sessionID: 'other' }, { role: 'assistant' }]) {
     f.receipts.set('msg', { info: { ...info, ...changed }, parts: [{ type: 'text', text: 'expected' }] })
-    expect(await worker.receipt('recipient', 'msg', 'expected')).toBe(false)
+    expect(await worker.receipt('ses_recipient', 'msg', 'expected')).toBe(false)
   }
   f.receipts.set('msg', { info, parts: [{ type: 'text', text: 'other' }] })
-  expect(await worker.receipt('recipient', 'msg', 'expected')).toBe(false)
+  expect(await worker.receipt('ses_recipient', 'msg', 'expected')).toBe(false)
   f.session.message.mockImplementation(async () => ({ error: {}, response: new Response(null, { status: 503 }) }))
-  await expect(worker.receipt('recipient', 'msg', 'expected')).rejects.toThrow('unavailable')
+  await expect(worker.receipt('ses_recipient', 'msg', 'expected')).rejects.toThrow('unavailable')
 })
 
 test('failed sidebar publication does not prevent dispatch', async () => {
@@ -447,7 +447,7 @@ test('queued prompt and notice cannot dispatch in the same scan', async () => {
   await worker.tick()
   expect(f.session.promptAsync).toHaveBeenCalledTimes(1)
   expect(f.store.notices()[0].state).toBe('pending')
-  f.session.status.mockImplementation(async () => f.ok({ recipient: { type: 'busy' } }))
+  f.session.status.mockImplementation(async () => f.ok({ [f.agent.sessionId]: { type: 'busy' } }))
   await worker.tick()
   expect(f.session.promptAsync).toHaveBeenCalledTimes(1)
 })
@@ -466,7 +466,7 @@ test('notice outbox retries preflight failure, claims once, and recovers unknown
   expect(f.session.promptAsync).toHaveBeenCalledTimes(1)
   const attempted = f.store.notices().find(n => n.id === notice.id)!
   expect(attempted.state).toBe('unknown')
-  f.receipts.set(attempted.messageId!, { info: { role: 'user', id: attempted.messageId, sessionID: 'recipient' },
+  f.receipts.set(attempted.messageId!, { info: { role: 'user', id: attempted.messageId, sessionID: 'ses_recipient' },
     parts: [{ type: 'text', text: notice.text }] })
   await worker.tick()
   expect(f.store.notices().find(n => n.id === notice.id)?.state).toBe('delivered')
@@ -491,7 +491,7 @@ test('notices use regular idle-only prompts, one per scan with fresh status chec
   expect(f.session.status).toHaveBeenCalledTimes(2)
   expect(f.session.promptAsync.mock.calls[0][0].body).not.toHaveProperty('noReply')
   f.session.status.mockImplementationOnce(async () => f.ok({}))
-    .mockImplementationOnce(async () => f.ok({ recipient: { type: 'busy' } }))
+    .mockImplementationOnce(async () => f.ok({ [f.agent.sessionId]: { type: 'busy' } }))
   await worker.tick()
   expect(f.session.promptAsync).toHaveBeenCalledTimes(1)
   await worker.tick()

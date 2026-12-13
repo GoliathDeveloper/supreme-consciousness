@@ -22,10 +22,16 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { Store } from '../dist/store.js';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 const run = promisify(execFile);
-const shim = process.env.HERDR_SHIM || `${process.env.HOME}/.local/bin/herdr`;
-const DB = `${process.env.HOME}/.config/opencode/supreme-consciousness/coordination.sqlite`;
+// (issue 14) HOME is unset on Windows; resolve it as the plugin does, and run the
+// extensionless shim under node (node cannot exec it directly on Windows).
+const HOME = process.env.HOME || homedir();
+const shimPath = () => process.env.HERDR_SHIM ?? join(HOME, '.local', 'bin', 'herdr');
+const runShim = (...args) => run('node', [shimPath(), ...args], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
+const DB = `${HOME}/.config/opencode/supreme-consciousness/coordination.sqlite`;
 const PENDING = new Set(['queued', 'unknown', 'submitted', 'accepted']);
 
 const flags = { from: 'Herdr-A2A', flat: false, dry: false, force: false };
@@ -38,7 +44,7 @@ for (let i = 0; i < argv.length; i++) {
   else { console.error(`Unexpected argument "${argv[i]}"`); process.exit(1); }
 }
 
-const { stdout } = await run(shim, ['agent', 'list'], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
+const { stdout } = await runShim('agent', 'list');
 const store = new Store();
 // Observe before enqueueing — the same inventory pass the delivery workers
 // run. This pins every live pane into the store (the shim may report sessions

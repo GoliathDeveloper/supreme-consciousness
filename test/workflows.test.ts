@@ -40,8 +40,8 @@ function database(name: string) {
 }
 
 // Match the delivery fixture's runtime settings and exact message readback contract.
-function host(store: Store, name: string) {
-  const agent = store.observeAgent({ sessionId: name, socket: 'herdr-core:local', paneId: `${name}-pane`,
+function host(store: Store, name: string, sessionId: string) {
+  const agent = store.observeAgent({ sessionId, socket: 'herdr-core:local', paneId: `${name}-pane`,
     terminalId: `${name}-terminal`, workspaceId: 'workspace', directory: `/project/${name}`,
     label: name, state: 'idle', lastSeen: Date.now() })
   type Prompt = { path: { id: string }; query: { directory: string }; body: {
@@ -105,8 +105,8 @@ function host(store: Store, name: string) {
 function fixture(remote = false) {
   const sender = database('sender')
   const receiver = remote ? database('receiver') : sender
-  const origin = host(sender.store, 'origin:session')
-  const recipient = host(receiver.store, 'recipient')
+  const origin = host(sender.store, 'origin', 'ses_origin')
+  const recipient = host(receiver.store, 'recipient', 'ses_recipient')
   const input = { originSessionId: origin.agent.sessionId, originDirectory: origin.agent.directory,
     recipientId: recipient.agent.id, kind: 'task' as const, text: 'Review the workflow', idempotencyKey: 'workflow-1' }
   return { sender: sender.store, receiver: receiver.store, senderPath: sender.path, origin, recipient, input }

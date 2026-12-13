@@ -9,8 +9,12 @@
 // Prints one JSON line: { ok, agent, nickname, label } — or refuses with a
 // "Refusing:" line on stderr and a non-zero exit, mirroring hello-test.
 import { Store } from '../dist/store.js';
+import { homedir } from 'node:os';
 
-const DB = `${process.env.HOME}/.config/opencode/supreme-consciousness/coordination.sqlite`;
+// (issue 14) HOME is unset on Windows (it uses USERPROFILE); resolve it the way
+// the plugin's store does, so this script never opens a phantom empty database.
+const HOME = process.env.HOME || homedir();
+const DB = `${HOME}/.config/opencode/supreme-consciousness/coordination.sqlite`;
 
 const [idOrSession, ...rest] = process.argv.slice(2);
 const nickname = rest.join(' ').trim();

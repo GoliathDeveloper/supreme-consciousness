@@ -63,7 +63,7 @@ export class Provisioner {
         return { socket: 'herdr-core:local', callerPane: text(this.env.HERDR_PANE_ID) };
     }
     async command(file, args, cwd, signal, env = this.env) {
-        const output = await this.run(file, args, { encoding: 'utf8', timeout: 15_000, maxBuffer: 4 * 1024 * 1024, env, ...(cwd ? { cwd } : {}), ...(signal ? { signal } : {}) });
+        const output = await this.run(file, args, { encoding: 'utf8', timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env, ...(cwd ? { cwd } : {}), ...(signal ? { signal } : {}) });
         return output.stdout;
     }
     async herdr(args, signal) {

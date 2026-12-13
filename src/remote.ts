@@ -165,7 +165,7 @@ export function handleRequest(store: Store, allowed: RemoteTrust, packet: unknow
 
 const runSSH: RemoteRunner = (target, command, stdin) => new Promise((resolve, reject) => {
   const child = execFile('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '--', target, command],
-    { timeout: remoteLimits.timeoutMs, maxBuffer: remoteLimits.outputBytes, encoding: 'utf8', killSignal: 'SIGKILL' },
+    { timeout: remoteLimits.timeoutMs, maxBuffer: remoteLimits.outputBytes, encoding: 'utf8', windowsHide: true, killSignal: 'SIGKILL' },
     (error, stdout) => error ? reject(new Error('Remote SSH exchange failed')) : resolve(stdout))
   child.stdin?.on('error', () => reject(new Error('Remote SSH input failed')))
   child.stdin?.end(stdin)

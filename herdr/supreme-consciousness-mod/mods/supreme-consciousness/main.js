@@ -12,8 +12,16 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, exec, readTextFile, run, home, setBadge, checking } from "herdr";
+import { readdir } from "fs/promises";
+import { join } from "node:path";
 
 const METADATA = () => `${home()}/.local/state/supreme-consciousness/metadata`;
+const SHIM = () => join(home(), ".local", "bin", "herdr");
+// (issue 1) on Windows the shim is an extensionless .mjs that cannot be spawned
+// directly, so fall back to running it under node when the direct exec fails.
+async function herdr(...args) {
+  try { return await exec("herdr", args); } catch { return await exec("node", [SHIM(), ...args]); }
+}
 
 // token/state prefixes -> semantic theme colors (light and dark themes name the same colors)
 const COLOR = {
@@ -77,8 +85,13 @@ export default class CoordinationPanel extends View {
 
   async refresh() {
     try {
-      const listing = await exec("/bin/ls", ["-1", METADATA()]);
-      const names = (listing.stdout || "").split("\n").filter((n) => n.endsWith(".json") && n !== "peers.json");
+      let names = [];
+      try {
+        // (issue 1) metadata discovery via fs.readdir — `/bin/ls` does not exist on Windows.
+        names = (await readdir(METADATA())).filter((n) => n.endsWith(".json") && n !== "peers.json");
+      } catch {
+        names = [];
+      }
       const tokens = {};
       for (const name of names) {
         const raw = await readTextFile(`${METADATA()}/${name}`);
@@ -99,7 +112,7 @@ export default class CoordinationPanel extends View {
       this.error = "Coordination metadata unavailable";
     }
     try {
-      const inventory = await exec("herdr", ["agent", "list"]);
+      const inventory = await herdr("agent", "list");
       if (inventory.code !== 0) {
         this.agents = [];
         this.error = `herdr shim failed (${inventory.code}): ${(inventory.stderr || "").slice(0, 200)}`;
@@ -114,14 +127,14 @@ export default class CoordinationPanel extends View {
     // snapshot of its configured SSH peers (never tokens). A missing file or
     // failed read is an empty section, not an error — peers are optional.
     try {
-      const listed = await exec("herdr", ["peers"]);
+      const listed = await herdr("peers");
       const parsed = JSON.parse(listed.stdout || "{}")?.result;
       this.peers = Array.isArray(parsed?.peers) ? parsed.peers : [];
     } catch {
       this.peers = [];
     }
     try {
-      const review = await exec("herdr", ["review", "24"]);
+      const review = await herdr("review", "24");
       const parsed = JSON.parse(review.stdout || "{}")?.result;
       if (review.code === 0 && parsed) {
         this.history = parsed.requests ?? [];
@@ -212,7 +225,7 @@ export default class CoordinationPanel extends View {
     const target = this.mailbox;
     if (!target) return;
     try {
-      const res = await exec("herdr", ["mailbox", target.sessionId]);
+      const res = await herdr("mailbox", target.sessionId);
       if (this.mailbox !== target) return;
       const parsed = JSON.parse(res.stdout || "{}")?.result;
       this.mailboxData = res.code === 0 && parsed ? parsed : { error: clip((res.stderr || `exit ${res.code}`), 140) };
@@ -233,7 +246,7 @@ export default class CoordinationPanel extends View {
     cx?.notify();
     // Synchronous cx use only — after the exec resolves the click's cx is long
     // invalid; the refresh loop repaints the loaded detail within its tick.
-    exec("herdr", ["request", id]).then((res) => {
+    herdr("request", id).then((res) => {
       if (this.detail?.id !== id) return;
       let parsed = null;
       try { parsed = JSON.parse(res.stdout || "{}")?.result; } catch {}

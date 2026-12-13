@@ -7,9 +7,14 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Store } from '../dist/store.js';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 const run = promisify(execFile);
-const shim = process.env.HERDR_SHIM || `${process.env.HOME}/.local/bin/herdr`;
+// (issue 14) resolve HOME and run the extensionless shim under node.
+const HOME = process.env.HOME || homedir();
+const shimPath = () => process.env.HERDR_SHIM ?? join(HOME, '.local', 'bin', 'herdr');
+const runShim = (...args) => run('node', [shimPath(), ...args], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
 
 const argv = process.argv.slice(2);
 const flags = {};
@@ -22,7 +27,7 @@ if (!flags.id || !flags.from) {
   process.exit(1);
 }
 
-const { stdout } = await run(shim, ['agent', 'list'], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
+const { stdout } = await runShim('agent', 'list');
 const agents = JSON.parse(stdout)?.result?.agents ?? [];
 const lower = flags.from.toLowerCase();
 const origin = agents.find(a => a.agent_session?.value === flags.from)
@@ -36,7 +41,7 @@ if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requ
   const require_ = createRequire(import.meta.url);
   const dbModule = typeof globalThis.Bun !== 'undefined' ? require_('bun:sqlite') : require_('node:sqlite');
   const Database = dbModule.Database ?? dbModule.DatabaseSync;
-  const db = new Database('/Users/phil/.config/opencode/supreme-consciousness/coordination.sqlite', { readOnly: true });
+  const db = new Database(`${HOME}/.config/opencode/supreme-consciousness/coordination.sqlite`, { readOnly: true });
   const rows = db.prepare('SELECT id FROM requests WHERE id LIKE ?').all(`${requestId}%`);
   db.close();
   if (rows.length !== 1) {

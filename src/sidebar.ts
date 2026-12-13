@@ -80,7 +80,7 @@ export function queueTokens({ inbox, outbox }: QueueProjection): Record<"herdr_i
   return { herdr_inbox: token(inbox), herdr_outbox: token(outbox), herdr_wait: token(waiting) };
 }
 
-type Runner = (file: string, args: string[], options: { timeout: number }) => Promise<unknown>;
+type Runner = (file: string, args: string[], options: { timeout: number; windowsHide?: boolean }) => Promise<unknown>;
 
 /** The plugin root, published with every metadata write so the Coordination
  *  panel's actions (hello test, cancel) can locate the scripts that ship with
@@ -105,7 +105,7 @@ export function createSidebarPublisher(run: Runner = promisify(execFile)) {
         "--applies-to-source", "herdr:opencode", "--ttl-ms", "30000",
         "--plugin-root", pluginRoot,
         ...Object.entries(tokens).flatMap(([name, value]) => ["--token", `${name}=${value}`]),
-      ], { timeout: 2_000 });
+      ], { timeout: 2_000, windowsHide: true });
       published.set(paneId, { sessionId, tokens: serialised, at: Date.now() });
       return true;
     } catch {

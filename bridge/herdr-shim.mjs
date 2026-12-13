@@ -21,10 +21,15 @@ const run = promisify(execFile);
 const METADATA_DIR = join(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'supreme-consciousness', 'metadata');
 // Resolve against PATH first, then the usual install locations, so the shim
 // works from launch daemons and mod exec environments with a minimal PATH.
+// (issue 9) node cannot exec the npm `.cmd` shim directly, so include the real
+// exe path on Windows; the plain lookup still covers other OSes.
 const candidates = {
-  open: [process.env.OPENCODE_BIN, join(homedir(), '.opencode/bin/opencode'), '/usr/local/bin/opencode', '/opt/homebrew/bin/opencode', 'opencode'].filter(Boolean),
-  app: [process.env.HERDR_APP_BIN, join(homedir(), '.local/bin/herdr-app'), 'herdr-app'].filter(Boolean),
-  hc: [process.env.HERDR_CORE_BIN, join(homedir(), '.local/bin/herdr-core'), 'herdr-core'].filter(Boolean),
+  open: [process.env.OPENCODE_BIN, join(homedir(), '.opencode/bin/opencode'), '/usr/local/bin/opencode', '/opt/homebrew/bin/opencode',
+    join(homedir(), 'AppData', 'Roaming', 'npm', 'node_modules', '@opencode', 'cli', 'bin', 'opencode.exe'), 'opencode'].filter(Boolean),
+  app: [process.env.HERDR_APP_BIN, join(homedir(), '.local/bin/herdr-app'), join(homedir(), 'AppData', 'Local', 'Herdr', 'herdr-app.exe'),
+    join(homedir(), 'AppData', 'Roaming', 'npm', 'node_modules', 'herdr-app', 'bin', 'herdr-app.exe'), 'herdr-app'].filter(Boolean),
+  hc: [process.env.HERDR_CORE_BIN, join(homedir(), '.local/bin/herdr-core'), join(homedir(), 'AppData', 'Local', 'Herdr', 'herdr-core.exe'),
+    join(homedir(), 'AppData', 'Roaming', 'npm', 'node_modules', 'herdr-core', 'bin', 'herdr-core.exe'), 'herdr-core'].filter(Boolean),
 };
 async function execFirst(list, args, opts) {
   let last;
@@ -56,8 +61,14 @@ async function hc(...args) {
   return stdout.trim().startsWith('{') || stdout.trim().startsWith('[') ? JSON.parse(stdout) : stdout;
 }
 
+// (issue 8) `opencode api get <path>` was removed in v2.3.2; `api` now takes an
+// OpenAPI operation id, and the documented `method path` form is also broken. Map
+// the REST paths to their operation ids here, with a generic `/api/x/y` → `x.y`
+// fallback — otherwise `agent list` returns an empty result silently (issue 16).
+const API_OPERATIONS = { '/api/session': 'session.list', '/api/session/active': 'session.active' };
 async function api(path) {
-  const { stdout } = await execFirst(candidates.open, ['api', 'get', path], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 });
+  const target = API_OPERATIONS[path] ?? path.replace(/\/api\//, '').replace(/\//g, '.');
+  const { stdout } = await execFirst(candidates.open, ['api', target], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 });
   return JSON.parse(stdout);
 }
 
@@ -219,6 +230,11 @@ async function agentList() {
   for (const term of agents_) {
     const { picked, ambiguous } = resolve(term);
     if (!picked) continue;
+    // (issue 13) Herdr's desktop generation auto-names unnamed tabs "1", "2", …,
+    // so a numeric-only tab name is a place-holder, not a real label: skip it and
+    // fall back to the folder (repo) basename before the session id.
+    const tabName = /^[0-9]+$/.test(String(term.tab.name ?? "")) ? null : term.tab.name;
+    const folderName = String(term.directory ?? "").replace(/[\\/]/g, "").split(/[\\/]/).pop();
     const panes = sessionPanes.get(picked.id) ?? 1;
     // Prefer the TUI's own OSC 7501 state; the server-side execution map
     // catches turns the TUI has not rendered yet (delivery-worker prompts).
@@ -238,7 +254,7 @@ async function agentList() {
       // the TUI's status ever painting "working" — Herdr's native list reads
       // only this signal and goes blind exactly when coordination is active.
       tui_status: tuiState ?? null,
-      name: term.tab.name ?? term.entry.name ?? picked.title ?? picked.id,
+      name: tabName ?? term.entry.name ?? picked.title ?? folderName ?? picked.id,
       ...(nicknames.get(picked.id) ? { nickname: nicknames.get(picked.id) } : {}),
       ...(panes > 1 ? { conflict: panes } : {}),
       ...(ambiguous > 1 ? { ambiguous } : {}),
@@ -399,7 +415,9 @@ async function sessionOrphans() {
 const reviewDb = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode', 'supreme-consciousness', 'coordination.sqlite');
 
 async function sqliteJson(sql) {
-  const { stdout } = await execFirst(['sqlite3', '/usr/bin/sqlite3', '/opt/homebrew/bin/sqlite3'], ['-readonly', '-json', reviewDb(), sql], { timeout: 10_000, maxBuffer: 8 * 1024 * 1024 });
+  // (issue 2) probe a portable set of sqlite3 locations; the plain `sqlite3` PATH
+  // lookup works once a CLI is present, and the old list only named macOS paths.
+  const { stdout } = await execFirst(['sqlite3', '/usr/bin/sqlite3', '/opt/homebrew/bin/sqlite3', '/usr/local/bin/sqlite3', '/snap/bin/sqlite3'], ['-readonly', '-json', reviewDb(), sql], { timeout: 10_000, maxBuffer: 8 * 1024 * 1024 });
   const trimmed = stdout.trim();
   return trimmed ? JSON.parse(trimmed) : [];
 }

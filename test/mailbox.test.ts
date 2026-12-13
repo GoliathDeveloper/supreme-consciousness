@@ -200,7 +200,7 @@ test("metadata publishes display-only arguments, caches success, refreshes TTL a
       "--applies-to-source", "herdr:opencode", "--ttl-ms", "30000",
       "--plugin-root", pluginRoot,
       "--token", "herdr_inbox=queued 1", "--token", "herdr_outbox=idle 0", "--token", "herdr_wait=idle 0",
-    ], { timeout: 2_000 }]);
+    ], { timeout: 2_000, windowsHide: true }]);
     expect(JSON.stringify(calls)).not.toContain("PRIVATE");
     expect(JSON.stringify(calls)).not.toContain("/private");
     await publish("pane-1", "session-1", projection);

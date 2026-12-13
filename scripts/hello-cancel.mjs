@@ -10,9 +10,12 @@
 // arbitrary coordination requests between agents.
 import { Store } from '../dist/store.js';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 
 const flags = { dry: process.argv.slice(2).includes('--dry') };
-const DB = `${process.env.HOME}/.config/opencode/supreme-consciousness/coordination.sqlite`;
+// (issue 14) HOME is unset on Windows; resolve it as the plugin does.
+const HOME = process.env.HOME || homedir();
+const DB = `${HOME}/.config/opencode/supreme-consciousness/coordination.sqlite`;
 const PENDING = new Set(['queued', 'unknown', 'submitted', 'accepted']);
 
 const require_ = createRequire(import.meta.url);
