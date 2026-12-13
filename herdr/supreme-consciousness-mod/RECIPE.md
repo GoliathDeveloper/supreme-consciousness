@@ -69,7 +69,10 @@ theme and other panels stay as they are.
   to — VS Code terminals, standalone TUIs, pty-daemon sessions — as API-only
   agents (`api-<sessionId>`, no terminal to focus), so the panel and the
   delivery worker can see and serve them; closed TUIs' stale metadata tokens
-  are pruned from the inventory.
+  are pruned from the inventory. Pi panes (OSC `status.app === 'pi'`) are
+  emitted as `pi` agents, session identity resolved from the store row the
+  Pi extension self-reports, falling back to the newest Pi session file for
+  the pane's directory; the Pi worker serves those sessions.
 - Programs run (the only mutations, all under `node` against the plugin's
   scripts, located via the published `pluginRoot`): `set-nickname.mjs`
   (rename), `hello-test.mjs` (▶), `hello-cancel.mjs` (✕).

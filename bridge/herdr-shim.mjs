@@ -12,7 +12,7 @@
 // It never changes coordination state; the plugin's Store remains the source of
 // truth and the GUI stays a presentation and interaction layer.
 import { execFile } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -161,6 +161,42 @@ const isAgentPane = (term) => {
     || term.detail?.status?.app === 'opencode';
 };
 
+// Pi's foreground process is a node shim (indistinguishable from a shell), so
+// OSC 7501 status.app === 'pi' is the reliable signal; the pi binary argv is
+// the fallback when a turn has not painted status yet.
+const isPiPane = (term) =>
+  term.detail?.status?.app === 'pi'
+  || String(term.detail?.foreground?.argv?.[0] ?? '').split(/[\\/]/).pop() === 'pi';
+
+// Pi session identity fallback: the newest Pi session file whose header
+// names this directory. The store row (extension self-report) wins when
+// present — this only covers Pi instances running without the extension.
+function piSessionFileId(cwd) {
+  try {
+    const root = join(homedir(), '.pi', 'agent', 'sessions');
+    const candidates = [];
+    for (const dir of readdirSync(root)) {
+      for (const name of readdirSync(join(root, dir))) {
+        if (!name.endsWith('.jsonl')) continue;
+        const path = join(root, dir, name);
+        try { candidates.push({ path, mtime: statSync(path).mtimeMs }); } catch {}
+      }
+    }
+    candidates.sort((a, b) => b.mtime - a.mtime);
+    for (const { path } of candidates.slice(0, 50)) {
+      let fd;
+      try {
+        fd = openSync(path, 'r');
+        const buf = Buffer.alloc(4096);
+        const head = buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('utf8').split('\n', 1)[0];
+        const header = JSON.parse(head);
+        if (header.cwd === cwd && header.id) return header.id;
+      } catch {} finally { if (fd !== undefined) closeSync(fd); }
+    }
+  } catch {}
+  return null;
+}
+
 // Resolve which session a pane's TUI is displaying. Precedence: the TUI's
 // transient 7501 title (authoritative while a turn runs) > the pane's own
 // running turn (binds even untitled sessions) > the sticky binding >
@@ -266,6 +302,36 @@ async function agentList() {
       ...(panes > 1 ? { conflict: panes } : {}),
       ...(ambiguous > 1 ? { ambiguous } : {}),
       agent_session: { agent: 'opencode', kind: 'id', value: picked.id },
+    });
+  }
+  // Pi panes: identity from the store's self-reported row for the pane when
+  // the Pi extension has bound it, else the newest Pi session file for the
+  // pane's directory. Emitted in the same shape so the panel, inventory and
+  // mailbox treat both kinds identically; the Pi worker (not the OpenCode
+  // one) serves these sessions.
+  const piRows = new Map();
+  // Only non-ses_ rows count: a pane reused by Pi after an OpenCode session
+  // still carries that session's stale store row under the same paneId.
+  try { for (const row of await sqliteJson('SELECT paneId, sessionId, label, nickname, state FROM agents')) if (row.paneId && row.sessionId && !row.sessionId.startsWith('ses_')) piRows.set(row.paneId, row); } catch {}
+  const piSeen = new Set();
+  for (const term of terms.filter(isPiPane)) {
+    const row = piRows.get(term.paneId);
+    const sessionId = row?.sessionId ?? (term.directory ? piSessionFileId(term.directory) : null);
+    if (!sessionId || piSeen.has(sessionId)) continue;
+    piSeen.add(sessionId);
+    const tabName = /^[0-9]+$/.test(String(term.tab.name ?? "")) ? null : term.tab.name;
+    const folderName = String(term.directory ?? "").replace(/[\\/]/g, "").split(/[\\/]/).pop();
+    agents.push({
+      pane_id: term.paneId,
+      terminal_id: term.terminalId,
+      workspace_id: term.workspaceId,
+      cwd: term.directory,
+      agent: 'pi',
+      agent_status: term.detail?.status?.state ?? row?.state ?? 'idle',
+      tui_status: term.detail?.status?.state ?? null,
+      name: row?.nickname ?? row?.label ?? tabName ?? term.entry.name ?? folderName ?? sessionId,
+      ...(row?.nickname || nicknames.get(sessionId) ? { nickname: row?.nickname ?? nicknames.get(sessionId) } : {}),
+      agent_session: { agent: 'pi', kind: 'id', value: sessionId },
     });
   }
   // API-only agents (self-reported fallback): sessions viewed recently that
