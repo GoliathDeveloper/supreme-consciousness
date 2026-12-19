@@ -13,7 +13,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, exec, readTextFile, run, home, setBadge, checking } from "herdr";
 import { readdir } from "fs/promises";
-import { join } from "node:path";
+import { join } from "path";
 
 const METADATA = () => `${home()}/.local/state/supreme-consciousness/metadata`;
 const SHIM = () => join(home(), ".local", "bin", "herdr");
